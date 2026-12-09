@@ -1,0 +1,114 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "自定义 Release 标签（留空则自动生成 vYYYY.MM.DD-shortsha）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install & Build Web UI
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc --noEmit
+          bun run build
+
+      - name: Run Go Tests
+        run: go test -v ./...
+
+      - name: Resolve Release Tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            SHORT_SHA="$(git rev-parse --short HEAD)"
+            TAG="v$(date -u +'%Y.%m.%d')-${SHORT_SHA}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG}"
+
+      - name: Build Windows Executable & Package Assets
+        shell: bash
+        run: |
+          mkdir -p release-assets stage
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
+            -trimpath \
+            -ldflags="-s -w" \
+            -o release-assets/bilibili-osu-downloader-windows-amd64.exe \
+            ./cmd/bilibili-osu-downloader
+
+          cp release-assets/bilibili-osu-downloader-windows-amd64.exe stage/bilibili-osu-downloader.exe
+          cp .env.example README.md stage/
+          (cd stage && zip -r ../release-assets/bilibili-osu-downloader-windows-amd64.zip .)
+
+          (cd release-assets && sha256sum \
+            bilibili-osu-downloader-windows-amd64.exe \
+            bilibili-osu-downloader-windows-amd64.zip > SHA256SUMS.txt)
+
+          ls -lh release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              release-assets/bilibili-osu-downloader-windows-amd64.exe \
+              release-assets/bilibili-osu-downloader-windows-amd64.zip \
+              release-assets/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              release-assets/bilibili-osu-downloader-windows-amd64.exe \
+              release-assets/bilibili-osu-downloader-windows-amd64.zip \
+              release-assets/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "$RELEASE_TAG" \
+              --generate-notes
+          fi
