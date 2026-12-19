@@ -18,6 +18,8 @@ import (
 	"bilibili-osu-downloader/internal/osudetect"
 	"bilibili-osu-downloader/internal/parser"
 	"bilibili-osu-downloader/internal/tosu"
+	"bilibili-osu-downloader/internal/updater"
+	"bilibili-osu-downloader/internal/version"
 	"bilibili-osu-downloader/internal/webui"
 )
 
@@ -242,13 +244,33 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("[config] Room: %d | Cookie set: %v | Tosu: %s | Download dir: %s | autoOpen=%v | noVideo=%v | webPort=%d",
-		cfg.RoomID, cfg.BiliCookie != "", cfg.TosuURL, cfg.DownloadDir, cfg.AutoOpen, cfg.NoVideo, cfg.WebPort)
+	log.Printf("[config] Version: %s | Room: %d | Cookie set: %v | Tosu: %s | Download dir: %s | autoOpen=%v | noVideo=%v | webPort=%d",
+		version.Version, cfg.RoomID, cfg.BiliCookie != "", cfg.TosuURL, cfg.DownloadDir, cfg.AutoOpen, cfg.NoVideo, cfg.WebPort)
 
 	client := biliclient.New(cfg.RoomID, cfg.BiliCookie)
+	updateChecker := updater.NewChecker(version.Version, version.Commit)
+	var updateMu sync.Mutex
 
 	var coord *coordinator
 	var ui *webui.Server
+
+	checkUpdate := func() updater.Info {
+		updateMu.Lock()
+		defer updateMu.Unlock()
+
+		checking := updateChecker.BaseInfo()
+		checking.Checking = true
+		ui.SetUpdateInfo(checking)
+
+		info := updateChecker.Check(ctx)
+		ui.SetUpdateInfo(info)
+		if info.HasUpdate {
+			log.Printf("[updater] New release available: %s (current: %s) -> %s",
+				info.LatestVersion, info.CurrentVersion, info.ReleaseURL)
+		}
+		return info
+	}
+
 	ui = webui.NewServer(cfg, webui.Hooks{
 		OnConfigUpdate: func(newCfg config.Config) {
 			prev := coord.getConfig()
@@ -265,11 +287,32 @@ func main() {
 		OnReconnect: func() {
 			client.TriggerReconnect()
 		},
+		OnCheckUpdate: checkUpdate,
 	})
 
 	coord = newCoordinator(cfg, downloader.New(), ui)
 	ui.SetOsuStatus(osudetect.Detect(cfg.OsuSongsDir))
+	ui.SetUpdateInfo(updateChecker.BaseInfo())
 	go coord.worker(ctx)
+
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(1 * time.Second):
+			checkUpdate()
+		}
+		ticker := time.NewTicker(30 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				checkUpdate()
+			}
+		}
+	}()
 
 	go func() {
 		ticker := time.NewTicker(3 * time.Second)

@@ -26,7 +26,7 @@ var (
 	beatmapsetURLRe = regexp.MustCompile(`(?i)(?:https?://)?osu\.ppy\.sh/beatmapsets/(\d+)(?:#(?:osu|taiko|fruits|mania)/(\d+))?`)
 	setShortURLRe   = regexp.MustCompile(`(?i)(?:https?://)?osu\.ppy\.sh/s/(\d+)`)
 	beatmapURLRe    = regexp.MustCompile(`(?i)(?:https?://)?osu\.ppy\.sh/b(?:eatmaps)?/(\d+)`)
-	commandRe       = regexp.MustCompile(`(?i)(?:^|[\s\x{3000}])(?:[!！/]?osu)[\s\x{3000}:：]+(\d{4,10})(?:$|[\s\x{3000}.,!?，。！？])`)
+	commandRe       = regexp.MustCompile(`(?i)(?:^|[^a-zA-Z0-9_])((?:[!！/]?osu)[\s\x{3000}:：]*(\d{4,10}))(?:$|[^a-zA-Z0-9_])`)
 )
 
 // ParseBeatmapRefs extracts osu! beatmap or beatmapset references from a chat message.
@@ -92,7 +92,7 @@ func ParseBeatmapRefs(text string) []BeatmapRef {
 	}
 
 	for _, m := range commandRe.FindAllStringSubmatch(text, -1) {
-		id, err := strconv.ParseInt(m[1], 10, 64)
+		id, err := strconv.ParseInt(m[2], 10, 64)
 		if err != nil || id <= 0 {
 			continue
 		}
@@ -100,7 +100,7 @@ func ParseBeatmapRefs(text string) []BeatmapRef {
 			Kind:             KindBeatmap,
 			BeatmapID:        id,
 			AllowSetFallback: true,
-			Raw:              strings.TrimSpace(m[0]),
+			Raw:              strings.TrimSpace(m[1]),
 		})
 	}
 

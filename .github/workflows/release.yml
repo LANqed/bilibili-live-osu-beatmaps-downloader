@@ -13,6 +13,10 @@ on:
         description: "自定义 Release 标签（留空则自动生成 vYYYY.MM.DD-shortsha）"
         required: false
         type: string
+      notes:
+        description: "可选：附加到本次 Release 顶部的自定义更新说明"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -71,13 +75,90 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Release tag: ${TAG}"
 
+      - name: Generate Explicit Release Notes
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        shell: bash
+        run: |
+          PREV_TAG="$(git tag --sort=-creatordate | grep -vxF "$RELEASE_TAG" | head -n 1 || true)"
+          BUILD_TIME="$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M:%S CST')"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+
+          {
+            echo "## 更新说明（${RELEASE_TAG}）"
+            echo ""
+            echo "- **构建时间**：${BUILD_TIME}"
+            echo "- **对应提交**：\`${SHORT_SHA}\`"
+            if [ -n "$PREV_TAG" ]; then
+              echo "- **上一版本**：\`${PREV_TAG}\`"
+            fi
+            echo ""
+
+            if [ -n "$INPUT_NOTES" ]; then
+              echo "### 重点说明"
+              echo ""
+              echo "$INPUT_NOTES"
+              echo ""
+            fi
+
+            if [ "$REF_TYPE" = "tag" ]; then
+              TAG_BODY="$(git tag -l --format='%(contents)' "$RELEASE_TAG" | sed '/^[[:space:]]*$/d')"
+              if [ -n "$TAG_BODY" ]; then
+                echo "### 版本说明"
+                echo ""
+                echo "$TAG_BODY"
+                echo ""
+              fi
+            fi
+
+            echo "### 本次更新内容"
+            echo ""
+            if [ -n "$PREV_TAG" ] && [ "$(git rev-list "${PREV_TAG}..HEAD" --count)" -gt 0 ]; then
+              COMMITS="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`) — %an')"
+              if [ -z "$COMMITS" ]; then
+                COMMITS="$(git log "${PREV_TAG}..HEAD" --pretty=format:'- %s (`%h`) — %an')"
+              fi
+              echo "$COMMITS"
+            else
+              git log -n 10 --no-merges --pretty=format:'- %s (`%h`) — %an'
+            fi
+            echo ""
+            echo ""
+
+            if [ -n "$PREV_TAG" ] && [ "$(git rev-list "${PREV_TAG}..HEAD" --count)" -gt 0 ]; then
+              echo "### 变更文件概览"
+              echo ""
+              echo '```text'
+              git diff --stat "${PREV_TAG}..HEAD"
+              echo '```'
+              echo ""
+            fi
+
+            echo "### 附件说明"
+            echo ""
+            echo "- \`bilibili-osu-downloader-windows-amd64.exe\`：Windows 64 位单文件可执行程序，下载后可直接运行"
+            echo "- \`bilibili-osu-downloader-windows-amd64.zip\`：完整压缩包（含可执行文件、\`.env.example\` 与 \`README.md\`）"
+            echo "- \`SHA256SUMS.txt\`：文件 SHA-256 校验和"
+            echo ""
+
+            if [ -n "$PREV_TAG" ]; then
+              echo "**完整提交对比**：https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${RELEASE_TAG}"
+            fi
+          } > release-notes.md
+
+          cat release-notes.md
+
       - name: Build Windows Executable & Package Assets
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
         shell: bash
         run: |
           mkdir -p release-assets stage
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
             -trimpath \
-            -ldflags="-s -w" \
+            -ldflags="-s -w -X bilibili-osu-downloader/internal/version.Version=${RELEASE_TAG} -X bilibili-osu-downloader/internal/version.Commit=${GITHUB_SHA}" \
             -o release-assets/bilibili-osu-downloader-windows-amd64.exe \
             ./cmd/bilibili-osu-downloader
 
@@ -103,6 +184,9 @@ jobs:
               release-assets/bilibili-osu-downloader-windows-amd64.zip \
               release-assets/SHA256SUMS.txt \
               --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TAG" \
+              --notes-file release-notes.md
           else
             gh release create "$RELEASE_TAG" \
               release-assets/bilibili-osu-downloader-windows-amd64.exe \
@@ -110,5 +194,5 @@ jobs:
               release-assets/SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
               --title "$RELEASE_TAG" \
-              --generate-notes
+              --notes-file release-notes.md
           fi

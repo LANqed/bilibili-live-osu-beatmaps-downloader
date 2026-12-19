@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Alert,
   AppBar,
+  Badge,
   Box,
   Button,
   Card,
@@ -50,6 +51,7 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import ReplayIcon from '@mui/icons-material/Replay'
 import SendIcon from '@mui/icons-material/Send'
 import SettingsIcon from '@mui/icons-material/Settings'
+import SystemUpdateAltIcon from '@mui/icons-material/SystemUpdateAlt'
 import type {
   AppConfigDTO,
   AppStateDTO,
@@ -189,6 +191,8 @@ export default function App() {
   const [testInput, setTestInput] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [obsOpen, setObsOpen] = useState(false)
+  const [updateOpen, setUpdateOpen] = useState(false)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [obsMode, setObsMode] = useState<'queue' | 'downloading' | 'recent'>('queue')
   const [obsTheme, setObsTheme] = useState<'dark' | 'light'>('dark')
   const [obsMax, setObsMax] = useState(8)
@@ -260,6 +264,15 @@ export default function App() {
                     ...prev,
                     tosuStatus: msg.tosuStatus!,
                     playingRequestId: msg.playingRequestId ?? '',
+                  }
+                : prev,
+            )
+          } else if (msg.type === 'update_info' && msg.updateInfo) {
+            setState((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    updateInfo: msg.updateInfo!,
                   }
                 : prev,
             )
@@ -410,6 +423,27 @@ export default function App() {
     }
   }
 
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true)
+    try {
+      const res = await fetch('/api/update/check', { method: 'POST' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const info = await res.json()
+      setState((prev) => (prev ? { ...prev, updateInfo: info } : prev))
+      if (info.error) {
+        showSnack(info.error, 'error')
+      } else if (info.hasUpdate) {
+        showSnack(`发现新版本 ${info.latestVersion}`, 'success')
+      } else if (info.latestVersion) {
+        showSnack(`已是最新版本（${info.latestVersion}）`, 'info')
+      }
+    } catch (err) {
+      showSnack(`检查更新失败: ${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
   const handleOpenSettings = () => {
     if (!state) return
     setDraftConfig({ ...state.config })
@@ -488,6 +522,19 @@ export default function App() {
                 sx={{ fontWeight: 500 }}
               />
             </Tooltip>
+            <Tooltip
+              title={
+                state?.updateInfo?.hasUpdate
+                  ? `发现新版本 ${state.updateInfo.latestVersion}（点击查看更新说明）`
+                  : `版本与更新追踪（当前 ${state?.updateInfo?.currentVersion || 'dev'}）`
+              }
+            >
+              <IconButton color="inherit" onClick={() => setUpdateOpen(true)}>
+                <Badge color="secondary" variant="dot" invisible={!state?.updateInfo?.hasUpdate}>
+                  <SystemUpdateAltIcon />
+                </Badge>
+              </IconButton>
+            </Tooltip>
             <Tooltip title="OBS 悬浮窗地址与配置">
               <IconButton color="inherit" onClick={() => setObsOpen(true)}>
                 <PictureInPictureAltIcon />
@@ -514,6 +561,34 @@ export default function App() {
       </AppBar>
 
       <Container maxWidth="lg" sx={{ mt: 3 }}>
+        {state?.updateInfo?.hasUpdate && (
+          <Alert
+            severity="success"
+            sx={{ mb: 2.5 }}
+            action={
+              <Stack direction="row" spacing={1}>
+                <Button color="inherit" size="small" onClick={() => setUpdateOpen(true)}>
+                  查看更新说明
+                </Button>
+                {state.updateInfo.downloadUrl && (
+                  <Button
+                    color="inherit"
+                    size="small"
+                    variant="outlined"
+                    onClick={() =>
+                      window.open(state.updateInfo!.downloadUrl, '_blank', 'noopener,noreferrer')
+                    }
+                  >
+                    下载更新
+                  </Button>
+                )}
+              </Stack>
+            }
+          >
+            发现新版本 <strong>{state.updateInfo.latestVersion}</strong>（当前版本{' '}
+            {state.updateInfo.currentVersion}）
+          </Alert>
+        )}
         {state && state.config.roomId <= 0 && (
           <Alert
             severity="info"
@@ -586,7 +661,7 @@ export default function App() {
             <Box component="form" onSubmit={handleManualSubmit} sx={{ display: 'flex', gap: 1.5 }}>
               <TextField
                 fullWidth
-                placeholder="输入弹幕格式测试，例如：osu 4274117 或 osu.ppy.sh/beatmapsets/2041750#osu/4274117"
+                placeholder="输入弹幕格式测试，例如：osu 4274117、osu114514 或 osu.ppy.sh/beatmapsets/2041750#osu/4274117"
                 value={testInput}
                 onChange={(e) => setTestInput(e.target.value)}
               />
@@ -749,6 +824,101 @@ export default function App() {
           </TableContainer>
         </Paper>
       </Container>
+
+      <Dialog open={updateOpen} onClose={() => setUpdateOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>版本与更新追踪</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2} sx={{ mt: 0.5 }}>
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <Chip
+                size="small"
+                label={`当前版本：${state?.updateInfo?.currentVersion || 'dev'}`}
+              />
+              {state?.updateInfo?.latestVersion && (
+                <Chip
+                  size="small"
+                  color={state.updateInfo.hasUpdate ? 'success' : 'primary'}
+                  label={`最新 Release：${state.updateInfo.latestVersion}`}
+                />
+              )}
+              {state?.updateInfo?.publishedAt && (
+                <Typography variant="caption" color="text.secondary">
+                  发布于 {new Date(state.updateInfo.publishedAt).toLocaleString()}
+                </Typography>
+              )}
+            </Stack>
+
+            {state?.updateInfo?.error && (
+              <Alert severity="warning">{state.updateInfo.error}</Alert>
+            )}
+
+            {state?.updateInfo?.hasUpdate ? (
+              <Alert severity="success">
+                检测到新版本 {state.updateInfo.latestVersion}，可查看下方更新说明并下载替换可执行文件。
+              </Alert>
+            ) : (
+              state?.updateInfo?.latestVersion && (
+                <Alert severity="info">当前未检测到更新的版本。</Alert>
+              )
+            )}
+
+            <Box>
+              <Typography variant="subtitle2" gutterBottom>
+                更新说明（Release Notes）
+              </Typography>
+              <Paper
+                variant="outlined"
+                sx={{
+                  p: 1.5,
+                  maxHeight: 280,
+                  overflowY: 'auto',
+                  bgcolor: 'grey.50',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  fontSize: 13,
+                  lineHeight: 1.6,
+                  fontFamily: '"Roboto", "Noto Sans SC", monospace',
+                }}
+              >
+                {state?.updateInfo?.releaseNotes || '暂无更新说明'}
+              </Paper>
+            </Box>
+
+            <Typography variant="caption" color="text.secondary">
+              追踪仓库：{state?.updateInfo?.repoUrl || 'https://github.com/LANqed/bilibili-live-osu-beatmaps-downloader'}
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={handleCheckUpdate}
+            disabled={checkingUpdate || Boolean(state?.updateInfo?.checking)}
+          >
+            {checkingUpdate || state?.updateInfo?.checking ? '检查中...' : '立即检查更新'}
+          </Button>
+          {state?.updateInfo?.releaseUrl && (
+            <Button
+              startIcon={<OpenInNewIcon />}
+              onClick={() =>
+                window.open(state.updateInfo!.releaseUrl, '_blank', 'noopener,noreferrer')
+              }
+            >
+              Release 页面
+            </Button>
+          )}
+          {state?.updateInfo?.downloadUrl && (
+            <Button
+              variant="contained"
+              onClick={() =>
+                window.open(state.updateInfo!.downloadUrl, '_blank', 'noopener,noreferrer')
+              }
+            >
+              下载最新版
+            </Button>
+          )}
+          <Button onClick={() => setUpdateOpen(false)}>关闭</Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={obsOpen} onClose={() => setObsOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>OBS 排队悬浮窗（浏览器源）</DialogTitle>

@@ -19,6 +19,7 @@ import (
 	"bilibili-osu-downloader/internal/downloader"
 	"bilibili-osu-downloader/internal/osudetect"
 	"bilibili-osu-downloader/internal/tosu"
+	"bilibili-osu-downloader/internal/updater"
 )
 
 //go:embed all:dist
@@ -60,6 +61,7 @@ type AppStateDTO struct {
 	OsuStatus        osudetect.Status       `json:"osuStatus"`
 	TosuStatus       tosu.Status            `json:"tosuStatus"`
 	PlayingRequestID string                 `json:"playingRequestId,omitempty"`
+	UpdateInfo       updater.Info           `json:"updateInfo"`
 	Config           config.DTO             `json:"config"`
 	Requests         []BeatmapRequestRecord `json:"requests"`
 }
@@ -73,6 +75,7 @@ type wsEnvelope struct {
 	OsuStatus        *osudetect.Status     `json:"osuStatus,omitempty"`
 	TosuStatus       *tosu.Status          `json:"tosuStatus,omitempty"`
 	PlayingRequestID string                `json:"playingRequestId,omitempty"`
+	UpdateInfo       *updater.Info         `json:"updateInfo,omitempty"`
 	Request          *BeatmapRequestRecord `json:"request,omitempty"`
 }
 
@@ -80,6 +83,7 @@ type Hooks struct {
 	OnConfigUpdate func(newCfg config.Config)
 	OnTestRequest  func(message string)
 	OnReconnect    func()
+	OnCheckUpdate  func() updater.Info
 }
 
 const maxHistoryRecords = 500
@@ -92,6 +96,7 @@ type Server struct {
 	osuStatus        osudetect.Status
 	tosuStatus       tosu.Status
 	playingRequestID string
+	updateInfo       updater.Info
 	cfg              config.Config
 	requests         []BeatmapRequestRecord
 	hooks            Hooks
@@ -297,6 +302,18 @@ func (s *Server) SetTosuState(status tosu.Status, playingRequestID string) {
 	})
 }
 
+func (s *Server) SetUpdateInfo(info updater.Info) {
+	s.mu.Lock()
+	s.updateInfo = info
+	s.mu.Unlock()
+
+	copyInfo := info
+	s.broadcast(wsEnvelope{
+		Type:       "update_info",
+		UpdateInfo: &copyInfo,
+	})
+}
+
 // QueueCandidates returns unplayed queueable beatmap requests in FIFO order (oldest first).
 func (s *Server) QueueCandidates() []tosu.QueueCandidate {
 	s.mu.RLock()
@@ -367,6 +384,7 @@ func (s *Server) snapshot() AppStateDTO {
 		OsuStatus:        s.osuStatus,
 		TosuStatus:       s.tosuStatus,
 		PlayingRequestID: s.playingRequestID,
+		UpdateInfo:       s.updateInfo,
 		Config:           s.cfg.ToDTO(),
 		Requests:         reqs,
 	}
@@ -415,6 +433,7 @@ func (s *Server) newMux() (*http.ServeMux, error) {
 	mux.HandleFunc("/api/history/clear", s.handleClearHistory)
 	mux.HandleFunc("/api/queue/toggle", s.handleToggleQueue)
 	mux.HandleFunc("/api/queue/clear", s.handleClearQueue)
+	mux.HandleFunc("/api/update/check", s.handleCheckUpdate)
 	mux.HandleFunc("/api/ws", s.handleWS)
 	mux.HandleFunc("/overlay", serveIndex)
 	mux.HandleFunc("/overlay/", serveIndex)
@@ -604,6 +623,21 @@ func (s *Server) handleClearQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	s.ClearQueue()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleCheckUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if s.hooks.OnCheckUpdate != nil {
+		writeJSON(w, s.hooks.OnCheckUpdate())
+		return
+	}
+	s.mu.RLock()
+	info := s.updateInfo
+	s.mu.RUnlock()
+	writeJSON(w, info)
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {

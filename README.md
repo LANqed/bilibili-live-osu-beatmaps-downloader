@@ -9,7 +9,7 @@
   - 原生支持 B 站二进制 WebSocket 协议（认证握手、30 秒定时心跳保活、**Zlib / Brotli** 递归解压与自动指数退避重连）。
   - 留空 `BILI_COOKIE` 可游客直连；填写 Cookie 或 `SESSDATA` 后可显示完整观众用户名并减少触发风控概率。
 - **多格式弹幕识别**（普通弹幕 `DANMU_MSG` 与醒目留言 `SUPER_CHAT_MESSAGE`，自动过滤红包/抽奖等非普通弹幕）：
-  - `osu 4274117` / `!osu 4274117`
+  - `osu 4274117` / `!osu 4274117` / `osu114514` / `!osu114514`（支持不输入空格直接跟谱面 ID）
   - `osu.ppy.sh/b/4274117` / `https://osu.ppy.sh/beatmaps/4274117`
   - `osu.ppy.sh/s/2041750`
   - `osu.ppy.sh/beatmapsets/2041750#osu/4274117`
@@ -30,6 +30,8 @@
   - 在控制台也支持手动一键标记“已游玩并移出排队”或“清空排队”，悬浮窗通过 WebSocket 即时同步更新。
 - **点图历史持久化**：
   - 点图记录自动原子保存至 `./history.json`（默认保留最近 500 条），重启后自动恢复。
+- **GitHub Release 自动更新追踪**：
+  - 自动追踪 [LANqed/bilibili-live-osu-beatmaps-downloader](https://github.com/LANqed/bilibili-live-osu-beatmaps-downloader) 最新 Release，启动时及每 30 分钟自动检查更新，也在 Web 控制台顶部栏支持一键手动检查、查看完整 Release 更新说明与直链下载。
 
 ## 快速开始
 

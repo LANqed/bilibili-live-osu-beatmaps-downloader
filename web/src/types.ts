@@ -21,6 +21,22 @@ export interface TosuStatusDTO {
   error?: string
 }
 
+export interface UpdateInfoDTO {
+  currentVersion: string
+  currentCommit?: string
+  latestVersion?: string
+  releaseName?: string
+  releaseNotes?: string
+  releaseUrl?: string
+  downloadUrl?: string
+  publishedAt?: string
+  hasUpdate: boolean
+  checking: boolean
+  lastCheckedAt?: string
+  error?: string
+  repoUrl: string
+}
+
 export type RequestStatus =
   | 'queued'
   | 'resolving'
@@ -69,12 +85,13 @@ export interface AppStateDTO {
   osuStatus: OsuStatusDTO
   tosuStatus: TosuStatusDTO
   playingRequestId?: string
+  updateInfo?: UpdateInfoDTO
   config: AppConfigDTO
   requests: BeatmapRequestRecord[]
 }
 
 export interface WsEnvelope {
-  type: 'state' | 'live_status' | 'osu_status' | 'tosu_status' | 'request_upsert'
+  type: 'state' | 'live_status' | 'osu_status' | 'tosu_status' | 'update_info' | 'request_upsert'
   state?: AppStateDTO
   liveStatus?: LiveStatus
   realRoomId?: number
@@ -82,5 +99,6 @@ export interface WsEnvelope {
   osuStatus?: OsuStatusDTO
   tosuStatus?: TosuStatusDTO
   playingRequestId?: string
+  updateInfo?: UpdateInfoDTO
   request?: BeatmapRequestRecord
 }

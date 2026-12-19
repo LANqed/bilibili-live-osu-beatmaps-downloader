@@ -17,6 +17,26 @@ func TestParseBeatmapRefs(t *testing.T) {
 			want: []BeatmapRef{{Kind: KindBeatmap, BeatmapID: 4274117, AllowSetFallback: true, Raw: "osu 4274117"}},
 		},
 		{
+			name: "command osu<id> without space",
+			in:   "osu114514",
+			want: []BeatmapRef{{Kind: KindBeatmap, BeatmapID: 114514, AllowSetFallback: true, Raw: "osu114514"}},
+		},
+		{
+			name: "command !osu<id> without space inside chinese text",
+			in:   "主播打!osu114514吧",
+			want: []BeatmapRef{{Kind: KindBeatmap, BeatmapID: 114514, AllowSetFallback: true, Raw: "!osu114514"}},
+		},
+		{
+			name: "command osu<id> surrounded by chinese text",
+			in:   "点图osu114514试试",
+			want: []BeatmapRef{{Kind: KindBeatmap, BeatmapID: 114514, AllowSetFallback: true, Raw: "osu114514"}},
+		},
+		{
+			name: "ignores osu embedded in latin word or trailing digits",
+			in:   "nosu114514 osu114514abc osu12345678901",
+			want: nil,
+		},
+		{
 			name: "command !osu <id> with surrounding text",
 			in:   "主播试试这个 !osu 4274117 很好听",
 			want: []BeatmapRef{{Kind: KindBeatmap, BeatmapID: 4274117, AllowSetFallback: true, Raw: "!osu 4274117"}},
